@@ -22,6 +22,7 @@ SOFTWARE.
 use bzip2::write::BzEncoder;
 use bzip2::Compression;
 use clap::{Args, ValueEnum};
+use jiff::ZonedDateTime;
 use log::{debug, error, warn};
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{Error, Write};
@@ -151,10 +152,11 @@ impl Archive for FileArchive {
 ///     - YYYYMM in case of a Monthly Period
 ///     - YYYYMMDD in case of a Daily Period
 fn determine_target_path(archive_path: &Path, p: &Period) -> PathBuf {
+    let now = ZonedDateTime::now();
     let archive_subdir = match p {
-        Period::Yearly => Some(chrono::Local::now().format("%Y").to_string()),
-        Period::Monthly => Some(chrono::Local::now().format("%Y%m").to_string()),
-        Period::Daily => Some(chrono::Local::now().format("%Y%m%d").to_string()),
+        Period::Yearly => Some(format!("{}", now.year())),
+        Period::Monthly => Some(format!("{}{:02}", now.year(), now.month())),
+        Period::Daily => Some(format!("{}{:02}{:02}", now.year(), now.month(), now.day())),
         Period::None => None,
     };
     debug!("Archive subdir is {:?}", archive_subdir);
@@ -406,10 +408,8 @@ mod tests {
     fn test_determine_target_path_yearly() {
         let temp_dir = env::temp_dir();
         let target_path = determine_target_path(&temp_dir, &Period::Yearly);
-        assert_eq!(
-            target_path,
-            temp_dir.join(&format!("{}", Local::now().format("%Y")))
-        );
+        let now = ZonedDateTime::now();
+        assert_eq!(target_path, temp_dir.join(&format!("{}", now.year())));
         assert!(target_path.exists());
         remove_dir_all(&target_path).unwrap();
     }
