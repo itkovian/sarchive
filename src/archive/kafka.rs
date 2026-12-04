@@ -22,16 +22,51 @@ SOFTWARE.
 
 use super::Archive;
 use crate::scheduler::job::JobInfo;
-use jiff::{Timestamp, ZonedDateTime};
-use jiff::tz::TimeZone;
 use clap::{Args, ValueEnum};
-use log::{debug, info};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
+use log::{debug, error, info, warn};
+use rdkafka::client::ClientContext;
 use rdkafka::config::ClientConfig;
-use rdkafka::producer::{BaseRecord, DefaultProducerContext, ThreadedProducer};
+use rdkafka::message::Message;
+use rdkafka::producer::{BaseRecord, DeliveryResult, Producer, ProducerContext, ThreadedProducer};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Error, ErrorKind};
+use std::time::Duration;
 use strum::Display;
+
+/// How long to wait for queued messages to be delivered when shutting down.
+const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Producer context that reports the outcome of every asynchronous delivery.
+/// The opaque value attached to each message is the job ID, so failures can be
+/// traced back to a job.
+pub struct DeliveryLogger;
+
+impl ClientContext for DeliveryLogger {}
+
+impl ProducerContext for DeliveryLogger {
+    type DeliveryOpaque = Box<String>;
+
+    fn delivery(&self, result: &DeliveryResult<'_>, jobid: Self::DeliveryOpaque) {
+        match result {
+            Ok(m) => debug!(
+                "Job {} delivered to topic {} partition {} offset {}",
+                jobid,
+                m.topic(),
+                m.partition(),
+                m.offset()
+            ),
+            Err((e, m)) => error!(
+                "Delivery of job {} to topic {} failed, the job script was NOT archived: {}",
+                jobid,
+                m.topic(),
+                e
+            ),
+        }
+    }
+}
 
 /// Command line options for the kafka archiver subcommand
 #[derive(Args, Debug)]
@@ -141,8 +176,25 @@ fn redacted<'a>(props: &Option<Vec<(&'a str, &'a str)>>) -> Option<Vec<(&'a str,
 }
 
 pub struct KafkaArchive {
-    producer: ThreadedProducer<DefaultProducerContext>,
+    producer: ThreadedProducer<DeliveryLogger>,
     topic: String,
+}
+
+impl Drop for KafkaArchive {
+    /// Dropping the producer purges its queue, so wait for outstanding messages first.
+    fn drop(&mut self) {
+        let pending = self.producer.in_flight_count();
+        if pending > 0 {
+            info!("Flushing {pending} pending Kafka messages");
+        }
+        if let Err(e) = self.producer.flush(FLUSH_TIMEOUT) {
+            warn!(
+                "Could not flush all Kafka messages, {} may be lost: {}",
+                self.producer.in_flight_count(),
+                e
+            );
+        }
+    }
 }
 
 impl KafkaArchive {
@@ -205,7 +257,9 @@ impl KafkaArchive {
         }
 
         KafkaArchive {
-            producer: p.create().expect("Cannot create Kafka producer. Aborting."),
+            producer: p
+                .create_with_context(DeliveryLogger)
+                .expect("Cannot create Kafka producer. Aborting."),
             topic: topic.to_owned(),
         }
     }
@@ -276,19 +330,17 @@ impl Archive for KafkaArchive {
 
         if let Ok(serial) = serde_json::to_string(&doc) {
             debug!("Serialisation succeeded");
-            match self
-                .producer
-                .send::<str, str>(BaseRecord::to(&self.topic).payload(&serial))
-            {
-                Ok(_) => {
-                    debug!("Message produced correctly");
-                    Ok(())
-                }
-                Err((_e, _)) => {
-                    debug!("Could not produce job entry");
-                    Ok(())
-                }
-            }
+            let record =
+                BaseRecord::<str, str, _>::with_opaque_to(&self.topic, Box::new(job_entry.jobid()))
+                    .payload(&serial);
+            // Success here only means the message was queued; the delivery callback
+            // reports the final outcome.
+            self.producer.send(record).map_err(|(e, _)| {
+                Error::other(format!(
+                    "Cannot queue job {} for Kafka: {e}",
+                    job_entry.jobid()
+                ))
+            })
         } else {
             Err(Error::new(
                 ErrorKind::InvalidData,
