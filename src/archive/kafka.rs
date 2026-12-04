@@ -22,7 +22,8 @@ SOFTWARE.
 
 use super::Archive;
 use crate::scheduler::job::JobInfo;
-use chrono::{DateTime, Utc};
+use jiff::{Timestamp, ZonedDateTime};
+use jiff::tz::TimeZone;
 use clap::{Args, ValueEnum};
 use log::{debug, info};
 use rdkafka::config::ClientConfig;
@@ -250,7 +251,7 @@ impl KafkaArchive {
 #[derive(Serialize, Deserialize)]
 struct JobMessage {
     pub id: String,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: ZonedDateTime,
     pub cluster: String,
     pub script: String,
     pub hostname: String,
@@ -266,7 +267,7 @@ impl Archive for KafkaArchive {
 
         let doc = JobMessage {
             id: job_entry.jobid(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now().to_zoned_datetime(TimeZone::UTC),
             cluster: job_entry.cluster(),
             hostname: job_entry.hostname(),
             script: job_entry.script(),
