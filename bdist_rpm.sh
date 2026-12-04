@@ -11,6 +11,6 @@ function test_and_exit() {
 
 cargo install cargo-generate-rpm
 
-cargo build --release --all-features; test_and_exit "stack build failed"
+cargo build --release --all-features --locked; test_and_exit "stack build failed"
 #strip -s ${CARGO_TARGET_DIR}/release/sarchive; test_and_exit "strip failed"
 cargo generate-rpm; test_and_exit "rpm creation failed"
