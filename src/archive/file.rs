@@ -22,6 +22,7 @@ SOFTWARE.
 use bzip2::write::BzEncoder;
 use bzip2::Compression;
 use clap::{Args, ValueEnum};
+use jiff::ZonedDateTime;
 use log::{debug, error, warn};
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{Error, Write};
@@ -151,10 +152,11 @@ impl Archive for FileArchive {
 ///     - YYYYMM in case of a Monthly Period
 ///     - YYYYMMDD in case of a Daily Period
 fn determine_target_path(archive_path: &Path, p: &Period) -> PathBuf {
+    let now = ZonedDateTime::now();
     let archive_subdir = match p {
-        Period::Yearly => Some(chrono::Local::now().format("%Y").to_string()),
-        Period::Monthly => Some(chrono::Local::now().format("%Y%m").to_string()),
-        Period::Daily => Some(chrono::Local::now().format("%Y%m%d").to_string()),
+        Period::Yearly => Some(format!("{}", now.year())),
+        Period::Monthly => Some(format!("{}{:02}", now.year(), now.month())),
+        Period::Daily => Some(format!("{}{:02}{:02}", now.year(), now.month(), now.day())),
         Period::None => None,
     };
     debug!("Archive subdir is {:?}", archive_subdir);
@@ -175,7 +177,7 @@ mod tests {
 
     extern crate tempfile;
 
-    use chrono::Local;
+    use jiff::ZonedDateTime;
     use std::collections::HashMap;
     use std::env;
     use std::fs::{create_dir, read_to_string, remove_dir_all, File};
@@ -355,13 +357,14 @@ mod tests {
             "test_cluster",
             "master",
         ));
+        let now = ZonedDateTime::now();
 
         let file_archive = FileArchive::new(&archive_path, &period, false);
         file_archive.archive(&job_info).unwrap();
 
         for (fname, fcontents) in job_info.files().iter() {
             let file_path = archive_path
-                .join(format!("{}", Local::now().format("%Y%m%d")))
+                .join(format!("{}{:02}{:02}", now.year(), now.month(), now.day()))
                 .join(fname);
             assert!(file_path.exists());
             let read_contents = std::fs::read(&file_path).unwrap();
@@ -376,6 +379,7 @@ mod tests {
     fn test_determine_target_path() {
         let tdir = tempdir().unwrap();
 
+        let now = ZonedDateTime::now();
         // create the basic archive path
         let archive_dir = tdir.path();
         let _dir = create_dir(&archive_dir);
@@ -384,17 +388,17 @@ mod tests {
         let target_path = determine_target_path(&archive_dir, &p);
         assert_eq!(target_path, archive_dir);
 
-        let d = format!("{}", chrono::Local::now().format("%Y"));
+        let d = format!("{}", now.year());
         let p = Period::Yearly;
         let target_path = determine_target_path(&archive_dir, &p);
         assert_eq!(target_path, archive_dir.join(d));
 
-        let d = format!("{}", chrono::Local::now().format("%Y%m"));
+        let d = format!("{}{:02}", now.year(), now.month());
         let p = Period::Monthly;
         let target_path = determine_target_path(&archive_dir, &p);
         assert_eq!(target_path, archive_dir.join(d));
 
-        let d = format!("{}", chrono::Local::now().format("%Y%m%d"));
+        let d = format!("{}{:02}{:02}", now.year(), now.month(), now.day());
         let p = Period::Daily;
         let target_path = determine_target_path(&archive_dir, &p);
         assert_eq!(target_path, archive_dir.join(d));
@@ -404,10 +408,8 @@ mod tests {
     fn test_determine_target_path_yearly() {
         let temp_dir = env::temp_dir();
         let target_path = determine_target_path(&temp_dir, &Period::Yearly);
-        assert_eq!(
-            target_path,
-            temp_dir.join(&format!("{}", Local::now().format("%Y")))
-        );
+        let now = ZonedDateTime::now();
+        assert_eq!(target_path, temp_dir.join(&format!("{}", now.year())));
         assert!(target_path.exists());
         remove_dir_all(&target_path).unwrap();
     }
@@ -416,9 +418,10 @@ mod tests {
     fn test_determine_target_path_monthly() {
         let temp_dir = env::temp_dir();
         let target_path = determine_target_path(&temp_dir, &Period::Monthly);
+        let now = ZonedDateTime::now();
         assert_eq!(
             target_path,
-            temp_dir.join(&format!("{}", Local::now().format("%Y%m")))
+            temp_dir.join(&format!("{}{:02}", now.year(), now.month()))
         );
         assert!(target_path.exists());
         remove_dir_all(&target_path).unwrap();
@@ -428,9 +431,10 @@ mod tests {
     fn test_determine_target_path_daily() {
         let temp_dir = env::temp_dir();
         let target_path = determine_target_path(&temp_dir, &Period::Daily);
+        let now = ZonedDateTime::now();
         assert_eq!(
             target_path,
-            temp_dir.join(&format!("{}", Local::now().format("%Y%m%d")))
+            temp_dir.join(&format!("{}{:02}{:02}", now.year(), now.month(), now.day()))
         );
         assert!(target_path.exists());
         remove_dir_all(&target_path).unwrap();
@@ -524,6 +528,7 @@ mod tests {
                 zip: false,
             })
             .unwrap();
+            let now = ZonedDateTime::now();
             let job: Box<dyn JobInfo> = Box::new(DummyJobInfo::new(
                 "1",
                 std::time::Instant::now(),
@@ -532,7 +537,7 @@ mod tests {
             ));
             archiver.archive(&job).unwrap();
 
-            let day = archive_dir.join(Local::now().format("%Y%m%d").to_string());
+            let day = archive_dir.join(format!("{}{:02}{:02}", now.year(), now.month(), now.day()));
             assert!(no_group_or_other_access(&archive_dir));
             assert!(no_group_or_other_access(&day));
             assert!(no_group_or_other_access(&day.join("file1.txt")));

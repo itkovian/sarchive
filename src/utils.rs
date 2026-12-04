@@ -109,8 +109,7 @@ pub fn signal_handler_atomic(sender: &Sender<bool>, sig: Arc<AtomicBool>, p: &Pa
 #[cfg(test)]
 mod tests {
 
-    use crossbeam::channel::{Receiver, Sender};
-    use crossbeam_channel::bounded;
+    use crossbeam_channel::{bounded, Receiver, Sender};
     use crossbeam_utils::sync::Parker;
     use std::fs;
     use std::path::Path;

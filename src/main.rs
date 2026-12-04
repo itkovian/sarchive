@@ -26,6 +26,7 @@ use crossbeam_channel::{bounded, unbounded};
 use crossbeam_utils::sync::Parker;
 use crossbeam_utils::thread::scope;
 use gethostname::gethostname;
+use jiff::ZonedDateTime;
 use log::{error, info};
 use regex::Regex;
 use std::path::PathBuf;
@@ -53,9 +54,10 @@ fn setup_logging(debug: bool, logfile: Option<PathBuf>) -> Result<(), log::SetLo
 
     let base_config = fern::Dispatch::new()
         .format(|out, message, record| {
+            let now = ZonedDateTime::now();
             out.finish(format_args!(
                 "[{}][{}][{}] {}",
-                chrono::Local::now().to_rfc3339(),
+                now.timestamp().display_with_offset(now.offset()),
                 record.target(),
                 record.level(),
                 message
